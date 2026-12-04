@@ -11,9 +11,8 @@ name: Build XPU Artifacts
 # - launch runtime containers with --shm-size=4g to avoid /dev/shm starvation.
 # - install LMCache wheel with --no-deps to preserve pinned torch/oneAPI stack.
 #
-# Uploaded as the `release-xpu-artifacts` GHA artifact. The XPU wheel uses the
-# LMCache release version with a +xpu local version suffix and is published to
-# a dedicated v{tag}-xpu GitHub Release (not PyPI).
+# The nightly workflow uses this wheel to validate the exact vLLM runtime
+# image. The release workflow builds its Python ABI set with cibuildwheel.
 on:
     workflow_call:
         inputs:
