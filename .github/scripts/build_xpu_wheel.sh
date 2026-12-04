@@ -71,64 +71,7 @@ rm -rf build dist dist_xpu
 export BUILD_WITH_SYCL=1
 "$PY" setup.py bdist_wheel --dist-dir=dist_xpu
 
-# Repair: exclude torch and oneAPI/SYCL runtime libs so the wheel binds to the
-# host image at runtime (same policy as ROCm/CUDA variant wheels).
-SKIP_AUDITWHEEL_REPAIR="${SKIP_AUDITWHEEL_REPAIR:-0}"
-
-if [[ "$SKIP_AUDITWHEEL_REPAIR" == "1" ]]; then
-    echo "SKIP_AUDITWHEEL_REPAIR=1; copying raw wheel"
-    mkdir -p dist
-    cp dist_xpu/*.whl dist/
-else
-    if ! command -v patchelf >/dev/null 2>&1; then
-        echo "patchelf is required for auditwheel repair" >&2
-        exit 1
-    fi
-    "$PY" -m auditwheel repair \
-        --plat manylinux_2_35_x86_64 \
-        --exclude 'libtorch*.so*' \
-        --exclude 'libc10*.so*' \
-        --exclude 'libsycl.so*' \
-        --exclude 'libze_loader.so*' \
-        --exclude 'libur_loader.so*' \
-        --exclude 'libOpenCL.so*' \
-        --exclude 'libiomp5.so*' \
-        --exclude 'libtbb.so*' \
-        --exclude 'libmkl_sycl*.so*' \
-        --exclude 'libmkl_intel_ilp64.so*' \
-        --exclude 'libmkl_intel_lp64.so*' \
-        --exclude 'libmkl_core.so*' \
-        --exclude 'libsvml.so*' \
-        --exclude 'libimf.so*' \
-        --exclude 'libirng.so*' \
-        --exclude 'libintlc.so*' \
-        -w dist dist_xpu/*.whl
-fi
-
-echo "=== XPU extension dynamic deps (post-repair wheel) ==="
-"$PY" -c "import zipfile,glob; w=glob.glob('dist/*.whl')[0]; zipfile.ZipFile(w).extractall('/tmp/whcheck_xpu')"
-SO=$(find /tmp/whcheck_xpu -name 'xpu_ops*.so')
-
-echo "=== XPU device image in the built extension ==="
-OFFLOAD_SECTIONS=$(readelf -S -W "$SO" | grep -E '(__CLANG_OFFLOAD_BUNDLE__sycl-|\.llvm\.offloading)' || true)
-echo "$OFFLOAD_SECTIONS"
-grep -Eq '(__CLANG_OFFLOAD_BUNDLE__sycl-|\.llvm\.offloading)' <<< "$OFFLOAD_SECTIONS"
-
-readelf -d "$SO" | grep NEEDED || true
-
-# The SYCL build profile compiles and links every extension with
-# -no-intel-lib, so none of them may depend on (or vendor) the Intel compiler
-# runtime (libsvml/libimf/libirng/libintlc, ~37 MB). The runtime image ships
-# them via intel-cmplr-lib-rt should anything else need them.
-echo "=== Intel compiler runtime must not be vendored or NEEDED ==="
-if find /tmp/whcheck_xpu -path '*lmcache.libs*' -name 'lib*.so*' | grep -E 'lib(svml|imf|irng|intlc)'; then
-    echo "Intel compiler runtime libs were vendored into the wheel" >&2
-    exit 1
-fi
-if find /tmp/whcheck_xpu -name '*.so' -exec readelf -d {} + | grep NEEDED | grep -E 'lib(svml|imf|irng|intlc)'; then
-    echo "an extension still links against the Intel compiler runtime" >&2
-    exit 1
-fi
+PYTHON="$PY" bash "$SCRIPT_DIR/repair_xpu_wheel.sh" dist_xpu/*.whl dist
 
 echo "=== final XPU wheel ==="
 ls -la /work/LMCache/dist/

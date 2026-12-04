@@ -1,0 +1,11 @@
+FROM intel/oneapi-toolkit:2026.1.0-devel-rockylinux9@sha256:f7c9a12bdf15df29806cfb97fd989c65dfbb5a16366c39b5c9e9276327850e61 AS oneapi
+
+FROM quay.io/pypa/manylinux_2_34_x86_64@sha256:4445b04a60fceea54903816d223af9af5b89b0548e8605a1b7e349527c88c3e4
+
+# Use the compiler from the oldest SYCL runtime release supported by the wheels.
+COPY --from=oneapi /opt/intel/oneapi/compiler /opt/intel/oneapi/compiler
+ENV PATH="/opt/intel/oneapi/compiler/latest/bin:${PATH}"
+# manylinux installs GCC outside the compiler's default search directories.
+RUN printf '\n--gcc-install-dir=%s\n' "$(dirname "$(g++ -print-libgcc-file-name)")" \
+        >> /opt/intel/oneapi/compiler/latest/bin/icpx.cfg \
+    && printf '#include <atomic>\n' | icpx -std=c++20 -x c++ -fsyntax-only -

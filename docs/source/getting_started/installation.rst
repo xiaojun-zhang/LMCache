@@ -79,20 +79,22 @@ runtime, see :doc:`compatibility` before installing.
 
                     .. tab-item:: Intel XPU
 
-                        The Intel XPU wheel is ABI-matched to the upstream
-                        ``vllm/vllm-openai-xpu:latest`` image.
-                        It is published to a dedicated
-                        `GitHub Release <https://github.com/LMCache/LMCache/releases>`__ rather than PyPI.
+                        Intel XPU wheels for Linux x86-64 are published to a dedicated
+                        `GitHub Release <https://github.com/LMCache/LMCache/releases>`__.
+                        New releases include a separate wheel for each supported CPython ABI.
+                        The release notes link to the PyTorch XPU build pins for each Python version.
 
-                        Install directly inside the matching upstream vLLM XPU container. Torch and the
-                        oneAPI/SYCL runtime are already present, so ``--no-deps`` preserves that runtime stack:
+                        Install in an XPU environment that matches the wheel's Python ABI,
+                        PyTorch XPU, and oneAPI/SYCL runtime. For containerized vLLM, set
+                        ``XPU_IMAGE`` to a matching vLLM XPU image. The ``--no-deps`` flag
+                        preserves the installed runtime stack.
 
                         .. code-block:: bash
 
                             docker run -it --device /dev/dri --shm-size=4g \
-                                --entrypoint bash vllm/vllm-openai-xpu:latest
+                                --entrypoint bash "${XPU_IMAGE}"
 
-                            VERSION=0.5.7  # use an XPU release built for latest vLLM
+                            VERSION=0.5.7  # replace with the applicable LMCache release
                             pip install lmcache==${VERSION}+xpu --no-deps \
                                 --no-index \
                                 --find-links https://github.com/LMCache/LMCache/releases/expanded_assets/v${VERSION}-xpu

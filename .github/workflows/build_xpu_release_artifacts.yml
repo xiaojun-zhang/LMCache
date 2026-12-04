@@ -1,0 +1,71 @@
+name: Build XPU Release Artifacts
+
+on:
+    workflow_call:
+        secrets:
+            dockerhub_token:
+                description: DockerHub token used to avoid image pull rate limits.
+                required: false
+        outputs:
+            xpu_version:
+                description: LMCache version shared by all XPU wheels.
+                value: ${{ jobs.build-xpu-wheels.outputs.xpu_version }}
+    workflow_dispatch:
+
+permissions:
+    contents: read
+
+jobs:
+    build-xpu-wheels:
+        name: Build XPU wheels with cibuildwheel
+        runs-on: ubuntu-24.04
+        outputs:
+            xpu_version: ${{ steps.prepare.outputs.version }}
+        steps:
+            - name: Harden Runner
+              uses: step-security/harden-runner@20cf305ff2072d973412fa9b1e3a4f227bda3c76 # v2.14.0
+              with:
+                disable-sudo-and-containers: false
+                egress-policy: audit
+
+            - name: Checkout code
+              uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8 # v6.0.1
+              with:
+                fetch-depth: 0
+
+            - name: Prepare artifact build
+              id: prepare
+              uses: ./.github/actions/build-artifacts
+              with:
+                dockerhub_login: "true"
+                dockerhub_username: ${{ vars.DOCKERHUB_USERNAME }}
+                dockerhub_token: ${{ secrets.dockerhub_token }}
+                free_disk_space: "true"
+                python_version: "3.13"
+                pip_packages: cibuildwheel
+                resolve_version: "true"
+                version_suffix: +xpu
+                version_environment_variable: SETUPTOOLS_SCM_PRETEND_VERSION
+
+            - name: Build the shared XPU wheel image
+              run: docker build -f docker/Dockerfile.xpu-wheel -t lmcache-xpu-wheel-builder:ci docker
+
+            - name: Build and smoke-test XPU wheels
+              # Reuse the image while releasing each ABI's installed XPU stack
+              # before the next build to keep the runner's disk usage bounded.
+              shell: bash
+              run: |
+                set -euo pipefail
+                config=.github/cibuildwheel-xpu.toml
+                identifiers="$(python -m cibuildwheel --config-file "$config" --print-build-identifiers)"
+                while IFS= read -r identifier; do
+                    python -m cibuildwheel --config-file "$config" --only "$identifier" --output-dir dist
+                done <<< "$identifiers"
+
+            - name: Upload XPU release wheels
+              uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+              with:
+                name: release-xpu-artifacts
+                path: dist/*.whl
+                if-no-files-found: error
+                overwrite: true

@@ -1,0 +1,26 @@
+[tool.cibuildwheel]
+build = "cp3*-manylinux_x86_64"
+# Supply the PyTorch XPU wheel for the active interpreter before building.
+build-frontend = {name = "pip", args = ["--no-build-isolation"]}
+before-build = '''
+python -m pip install \
+    -r {project}/requirements/build.txt \
+    -r {project}/requirements/torch-xpu.txt \
+    pybind11 auditwheel
+'''
+test-command = """
+set -e
+for module in xpu_ops lmcache_native lmcache_fs lmcache_redis; do
+    python {project}/.github/scripts/assert_native_ops.py "lmcache.$module"
+done
+"""
+
+[tool.cibuildwheel.linux]
+manylinux-x86_64-image = "lmcache-xpu-wheel-builder:ci"
+environment-pass = ["SETUPTOOLS_SCM_PRETEND_VERSION"]
+repair-wheel-command = "bash {project}/.github/scripts/repair_xpu_wheel.sh {wheel} {dest_dir}"
+
+[tool.cibuildwheel.linux.environment]
+BUILD_WITH_SYCL = "1"
+PIP_EXTRA_INDEX_URL = "https://download.pytorch.org/whl/xpu"
+PIP_CONSTRAINT = "/project/requirements/torch-xpu.txt"

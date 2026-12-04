@@ -76,6 +76,9 @@ jobs:
                         - '.github/scripts/test_nixl_wheel.py'
                         - '.github/workflows/build_rocm_artifacts.yml'
                         - '.github/workflows/build_xpu_artifacts.yml'
+                        - '.github/workflows/build_xpu_release_artifacts.yml'
+                        - '.github/cibuildwheel-xpu.toml'
+                        - '.github/scripts/repair_xpu_wheel.sh'
                         - '.github/workflows/build_musa_artifacts.yml'
                         - '.github/workflows/build_rbln_artifacts.yml'
                         - '.github/workflows/build_rocm_torch210_artifacts.yml'
@@ -140,33 +143,11 @@ jobs:
         secrets:
           dockerhub_token: ${{ secrets.DOCKERHUB_TOKEN }}
 
-    resolve-xpu-release-runtime:
+    build-xpu:
         needs: changes
         if: needs.changes.outputs.lmcache == 'true'
-        name: Resolve XPU release runtime
-        runs-on: ubuntu-24.04
-        outputs:
-            image: ${{ steps.runtime.outputs.image }}
-        steps:
-            - name: Resolve immutable XPU runtime image
-              id: runtime
-              run: |
-                  set -Eeuo pipefail
-                  IMAGE="vllm/vllm-openai-xpu"
-                  TAG="latest"
-                  DIGEST="$(docker buildx imagetools inspect "${IMAGE}:${TAG}" --format '{{json .Manifest.Digest}}' | tr -d '\"')"
-                  [[ "${DIGEST}" =~ ^sha256:[0-9a-f]{64}$ ]]
-                  echo "image=${IMAGE}@${DIGEST}" >> "$GITHUB_OUTPUT"
-
-    build-xpu:
-        needs: [changes, resolve-xpu-release-runtime]
-        if: needs.changes.outputs.lmcache == 'true'
         name: Build XPU
-        uses: ./.github/workflows/build_xpu_artifacts.yml
-        with:
-            xpu_image: ${{ needs.resolve-xpu-release-runtime.outputs.image }}
-        # DockerHub creds avoid anonymous rate limits pulling the oneAPI image;
-        # reusable workflows do not auto-inherit secrets.
+        uses: ./.github/workflows/build_xpu_release_artifacts.yml
         secrets:
           dockerhub_token: ${{ secrets.DOCKERHUB_TOKEN }}
 
@@ -592,10 +573,9 @@ jobs:
                   \`\`\`" \
                     dist/*.whl
 
-    # Publish XPU wheel to GitHub Release (not PyPI) when a release is published.
-    # Built with oneAPI + torch xpu pins; runtime binds to host oneAPI/SYCL libs.
+    # Publish the XPU wheel set to a dedicated GitHub Release.
     publish-xpu-github-release:
-        name: Publish XPU wheel to GitHub Release
+        name: Publish XPU wheels to GitHub Release
         if: |
             needs.build-xpu.result == 'success' &&
             needs.test.result == 'success' &&
@@ -620,25 +600,25 @@ jobs:
                   name: release-xpu-artifacts
                   path: dist
 
-            - name: Publish XPU wheel to dedicated GitHub Release
+            - name: Publish XPU wheels to dedicated GitHub Release
               env:
                   GITHUB_TOKEN: ${{ github.token }}
+                  XPU_VERSION: ${{ needs.build-xpu.outputs.xpu_version }}
               run: |
-                  gh release create "${{ github.ref_name }}-xpu" \
-                    --repo "${{ github.repository }}" \
+                  gh release create "${GITHUB_REF_NAME}-xpu" \
+                    --repo "$GITHUB_REPOSITORY" \
                     --target "$GITHUB_SHA" \
                     --latest=false \
-                    --title "Release ${{ github.ref_name }} · Intel XPU (SYCL)" \
-                    --notes "Intel XPU/SYCL wheel for LMCache ${{ github.ref_name }}.
+                    --title "Release ${GITHUB_REF_NAME} · Intel XPU (SYCL)" \
+                    --notes "Intel XPU/SYCL wheels for LMCache ${GITHUB_REF_NAME}.
 
-                  Built against pinned torch-xpu + oneAPI toolchain; runtime binds to host oneAPI/SYCL libraries.
+                  Install in an XPU runtime with a matching Python ABI and PyTorch XPU/SYCL stack. See the [PyTorch XPU build pins](https://github.com/${GITHUB_REPOSITORY}/blob/${GITHUB_REF_NAME}/requirements/torch-xpu.txt) for each Python version.
 
-                  Install into an upstream Intel vLLM XPU container:
                   \`\`\`
-                  VERSION=${{ github.ref_name }}
-                  pip install lmcache==${{ needs.build-xpu.outputs.xpu_version }} --no-deps \\
+                  VERSION=${GITHUB_REF_NAME}
+                  pip install lmcache==${XPU_VERSION} --no-deps \\
                     --no-index \\
-                    --find-links https://github.com/${{ github.repository }}/releases/expanded_assets/\${VERSION}-xpu
+                    --find-links https://github.com/${GITHUB_REPOSITORY}/releases/expanded_assets/\${VERSION}-xpu
                   \`\`\`" \
                     dist/*.whl
 
